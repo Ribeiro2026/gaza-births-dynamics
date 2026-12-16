@@ -107,7 +107,7 @@ def export_publication_figures() -> None:
     ci_bound = 1.96 / np.sqrt(22)
     ax1.axhspan(-ci_bound, ci_bound, color="#94a3b8", alpha=0.18, label="95% White-Noise Null Band")
     ax1.plot(ccf["lag_k"], ccf["r_linear"], color="#1d4e89", lw=2.3, marker="o", ms=5, label="Linear Pearson r(k)")
-    ax1.plot(ccf["lag_k"], ccf["r_prewhitened"], color="#b93829", lw=2.1, ls="--", marker="s", ms=4.8, label="AR(1) Pre-Whitened CCF (Causal Shock)")
+    ax1.plot(ccf["lag_k"], ccf["r_prewhitened"], color="#b93829", lw=2.1, ls="--", marker="s", ms=4.8, label="AR(1) Pre-Whitened CCF (Association)")
     ax1.axvline(0, color="#64748b", ls=":", lw=1.2)
     ax1.axvline(9, color="#15803d", ls="--", lw=1.5, label="9-Month Gestation Lag (k = 9)")
     ax1.set_title("A. Cross-Correlation Profile Across Lags (-4 to +14 Mo.)", fontsize=11.5, fontweight="bold")
@@ -230,6 +230,11 @@ def stage_datasets_code_and_bundle() -> None:
             for fp in sorted(folder_path.iterdir()):
                 arcname = fp.name if fp.name in ("README.md", "requirements.txt") else f"{folder_name}/{fp.name}"
                 zf.write(fp, arcname=arcname)
+        zf.write(BASE_DIR / "run_replication.py", arcname="run_replication.py")
+        for folder in ("docs", "tests"):
+            for fp in sorted((BASE_DIR / folder).glob("*")):
+                if fp.is_file():
+                    zf.write(fp, arcname=f"{folder}/{fp.name}")
 
     rec = pd.read_csv(OUT_DIR / "gaza_births_reconstructed_2023_2026.csv")
     ccf = pd.read_csv(OUT_DIR / "lag_cross_correlation_profile.csv")

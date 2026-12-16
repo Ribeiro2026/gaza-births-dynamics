@@ -41,6 +41,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(len(r),72)
         self.assertTrue(r.status.eq("model_estimate_unconstrained").all())
         self.assertTrue((r.estimate_births>0).all())
+        self.assertIn("outside_training_range", r.columns)
+        self.assertTrue(r.outside_training_range.any())
         self.assertEqual(r.groupby(["sample","model"]).month.nunique().tolist(),[12]*6)
 
 if __name__ == "__main__":

@@ -108,15 +108,20 @@ def run():
                 continue
             test = year.eq(2024) & complete
             pred = predict(X, y, observed, test, cols) * panel.loc[test,"days_in_month"].to_numpy()/STD_DAYS
-            for month, value in zip(panel.loc[test,"month"], pred):
-                estimates.append(dict(month=month, sample=sample, model=name,
-                                      estimate_births=value, status="model_estimate_unconstrained"))
+            low, high = X.loc[observed, cols].min(), X.loc[observed, cols].max()
+            outside = ((X.loc[test, cols] < low) | (X.loc[test, cols] > high))
+            for idx, value in zip(panel.index[test], pred):
+                unsupported = outside.columns[outside.loc[idx]].tolist()
+                estimates.append(dict(month=panel.loc[idx, "month"], sample=sample, model=name,
+                                      estimate_births=value, status="model_estimate_unconstrained",
+                                      outside_training_range=bool(unsupported),
+                                      extrapolated_features=";".join(unsupported)))
     pd.concat(profiles).to_csv(OUT_DIR / "robustness_lag_profile.csv", index=False)
     pd.DataFrame(scores).to_csv(OUT_DIR / "robustness_temporal_validation.csv", index=False)
     pd.DataFrame(estimates).to_csv(OUT_DIR / "robustness_2024_estimates.csv", index=False)
     pd.DataFrame(influence).to_csv(OUT_DIR / "robustness_lag9_influence.csv", index=False)
     notes = {"warning": "Exploratory; nominal Pearson p-values assume independent observations. Holm addresses multiple testing, not serial dependence.",
-             "prediction": "Exponentiated fitted log response; no log-normal mean correction. Fixed ridge penalty; no 2024 benchmark, no calibrated allocation. Predictions may extrapolate beyond training support.",
+             "prediction": "Exponentiated fitted log response; no log-normal mean correction. Fixed ridge penalty; no 2024 benchmark, no calibrated allocation. Predictions may extrapolate beyond training support. The outside_training_range flag is a marginal range check, not a guarantee of joint support. Do not use these estimates as verified monthly counts or preferred reconstructions.",
              "validation": "Backward year holdout is not a forecast. Rolling-origin tests only use earlier birth observations; exposure snapshot is retrospective and may include revisions.",
              "uncertainty": "No calibrated prediction intervals claimed for these small-sample sensitivity models."}
     (OUT_DIR / "robustness_notes.json").write_text(json.dumps(notes,indent=2)+"\n")
