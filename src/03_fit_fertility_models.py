@@ -11,8 +11,7 @@ from scipy import optimize, stats
 import statsmodels.api as sm
 from statsmodels.genmod.families import NegativeBinomial, Poisson
 
-BASE_DIR = Path("/home/antigravity/gaza_birth_study")
-OUT_DIR = BASE_DIR / "outputs"
+from project_paths import ROOT as BASE_DIR, DATA_DIR, OUT_DIR, FIG_DIR, BUILD_DIR
 STD_MONTH_DAYS = 365.25 / 12.0
 
 # Official pre-war Gaza Strip baselines (Palestinian MoH / PCBS):
@@ -33,7 +32,7 @@ def prepare_features(panel: pd.DataFrame) -> pd.DataFrame:
     df["sin_m"] = np.sin(2 * np.pi * df["cal_month"] / 12.0)
     df["cos_m"] = np.cos(2 * np.pi * df["cal_month"] / 12.0)
 
-    # Biological gestational conception kernel (38-40 weeks post-conception spans lags 8, 9, 10)
+    # Biological gestational conception kernel (an illustrative monthly lag kernel spanning lags 8, 9, 10)
     # Free lags 8, 9, 10 and combined kernel
     df["fat_lag8"] = df["acled_gaza_pv_fat_std"].shift(8)
     df["fat_lag9"] = df["acled_gaza_pv_fat_std"].shift(9)

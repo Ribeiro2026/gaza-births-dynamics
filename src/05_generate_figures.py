@@ -11,14 +11,9 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
-BASE_DIR = Path("/home/antigravity/gaza_birth_study")
-OUT_DIR = BASE_DIR / "outputs"
-FIG_DIR = BASE_DIR / "figures"
+from project_paths import ROOT as BASE_DIR, DATA_DIR, OUT_DIR, FIG_DIR, BUILD_DIR
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 
-ARTIFACT_DIR = Path(
-    "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/79a3e456-7181-4b5f-8743-8dd00185c1bb"
-)
 
 plt.rcParams.update({
     "font.sans-serif": "DejaVu Sans",
@@ -36,9 +31,7 @@ def save_and_stage(fig: plt.Figure, filename: str) -> None:
     out_path = FIG_DIR / filename
     fig.savefig(out_path, dpi=220, bbox_inches="tight")
     plt.close(fig)
-    if ARTIFACT_DIR.exists():
-        shutil.copy2(out_path, ARTIFACT_DIR / filename)
-    print(f"Saved {out_path} (and copied to artifact dir)")
+    print(f"Saved {out_path}")
 
 
 def make_figures() -> None:

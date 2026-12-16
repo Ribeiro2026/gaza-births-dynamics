@@ -35,8 +35,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, special, stats
 
-BASE_DIR = Path("/home/antigravity/gaza_birth_study")
-OUT_DIR = BASE_DIR / "outputs"
+from project_paths import ROOT as BASE_DIR, DATA_DIR, OUT_DIR, FIG_DIR, BUILD_DIR
 STD_MONTH_DAYS = 365.25 / 12.0
 
 # Pre-war Gaza Strip fertility anchor & secular fertility transition:

@@ -10,8 +10,7 @@ from scipy import stats
 import statsmodels.api as sm
 from statsmodels.tsa.arima.model import ARIMA
 
-BASE_DIR = Path("/home/antigravity/gaza_birth_study")
-OUT_DIR = BASE_DIR / "outputs"
+from project_paths import ROOT as BASE_DIR, DATA_DIR, OUT_DIR, FIG_DIR, BUILD_DIR
 
 
 def run_lag_diagnostics() -> None:
@@ -118,7 +117,7 @@ def run_lag_diagnostics() -> None:
     ccf_df.to_csv(OUT_DIR / "lag_cross_correlation_profile.csv", index=False)
 
     print("\n=== Cross-Correlation & Lag Profile: ACLED Gaza Fatalities (t - k) vs. Monthly Births (t) ===")
-    print("Note: k < 0 are Placebo Leads (future fatalities vs earlier births); k > 0 are Causal Gestation Lags.")
+    print("Note: k < 0 are Placebo Leads (future fatalities vs earlier births); k > 0 are Hypothesized Gestational Lags.")
     pd.set_option("display.width", 200)
     pd.set_option("display.max_columns", 25)
     print(ccf_df.to_string(index=False, float_format=lambda v: f"{v:7.4f}"))

@@ -1,0 +1,26 @@
+name: Snapshot replication checks
+on:
+  pull_request:
+  push:
+    branches: [main, research-reproducibility-audit]
+permissions:
+  contents: read
+jobs:
+  quick-replication:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m compileall -q src run_replication.py tests
+      - run: python run_replication.py
+      - run: python -m unittest discover -s tests -v
+      - run: git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-diagnostics
+          path: build/outputs/
