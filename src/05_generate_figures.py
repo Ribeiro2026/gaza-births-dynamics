@@ -244,7 +244,7 @@ def make_figures() -> None:
 
     ax2.set_xticks(x_pos)
     ax2.set_xticklabels(years_lbl, fontsize=8.8)
-    ax2.set_ylim(0, 73000)
+    ax2.set_ylim(0, 68000)
     ax2.set_ylabel("Annual Live Births")
     ax2.set_title("B. Annual Birth Totals vs. Counterfactual", fontsize=11.5, fontweight="bold")
     ax2.grid(True, axis="y")

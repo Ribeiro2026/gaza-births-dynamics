@@ -49,6 +49,7 @@ def export_publication_figures() -> None:
     rec = pd.read_csv(OUT_DIR / "gaza_births_reconstructed_2023_2026.csv")
     ccf = pd.read_csv(OUT_DIR / "lag_cross_correlation_profile.csv")
     ann = pd.read_csv(OUT_DIR / "annual_and_period_birth_estimates.csv")
+    opt_meta = json.loads((OUT_DIR / "refined_option_b_metadata.json").read_text())
     rec["dt"] = pd.to_datetime(rec["month"] + "-01")
 
     full_panel = pd.read_csv(OUT_DIR / "gaza_monthly_panel_2018_2026.csv")
@@ -146,10 +147,11 @@ def export_publication_figures() -> None:
     save_both(fig, "fig2_ccf_and_dose_response")
 
     # Figure 3: Option B Reconstructed 2023-2026 Trajectory (Blind v2 + 38k Calibrated) & Annual Totals
+    blind_mle = int(opt_meta["unconstrained_blind_2024_mle"])
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.8, 5.9), gridspec_kw={"width_ratios": [2.25, 1]})
-    ax1.plot(rec["dt"], rec["counterfactual_no_war_births"], color="#64748b", ls=":", lw=1.9, label="Seasonal No-War Counterfactual")
+    ax1.plot(rec["dt"], rec["counterfactual_no_war_births"], color="#64748b", ls=":", lw=1.9, label="Seasonal No-War Counterfactual (<59k/yr)")
     ax1.fill_between(rec["dt"], rec["pi95_low_counts"], rec["pi95_high_counts"], color="#b86b14", alpha=0.20, label="95% Monte Carlo PI (38k-Calibrated)")
-    ax1.plot(rec["dt"], rec["uncon_ensemble_mean"], color="#7c3aed", lw=1.7, ls="--", label="Stage A: Unconstrained Blind v2 (2024 = 38,474 MLE)")
+    ax1.plot(rec["dt"], rec["uncon_ensemble_mean"], color="#7c3aed", lw=1.7, ls="--", label=f"Stage A: Unconstrained Blind v2 (2024 = {blind_mle:,} MLE)")
     ax1.plot(rec["dt"], rec["ensemble_mean"], color="#b86b14", lw=2.2, ls="-", label="Stage B: 38,000 MoH-Calibrated Ensemble")
     b24 = rec[(rec["month"] >= "2024-01") & (rec["month"] <= "2024-12")]
     ax1.plot(b24["dt"], b24["ensemble_mean"], color="#92400e", lw=2.6, marker="D", ms=5.0, label="2024 Calibrated Monthly Backcast (Sum = 38,000)")
@@ -182,13 +184,13 @@ def export_publication_figures() -> None:
     yerr_hi = [0, row_24_uncon["pi95_high"] - row_24_uncon["estimate_mean"], 0, 0, row_26["pi95_high"] - row_26["estimate_mean"]]
     colors = ["#475569", "#7c3aed", "#b86b14", "#1d4e89", "#15803d"]
     x_pos = np.arange(len(years_lbl))
-    ax2.bar(x_pos, cf_vals, width=0.62, color="#e2e8f0", edgecolor="#94a3b8", ls="--", label="No-War Counterfactual")
+    ax2.bar(x_pos, cf_vals, width=0.62, color="#e2e8f0", edgecolor="#94a3b8", ls="--", label="No-War Counterfactual (<59k/yr)")
     ax2.bar(x_pos, vals, width=0.48, color=colors, alpha=0.92, yerr=[yerr_lo, yerr_hi], capsize=4, error_kw={"lw": 1.4})
     for i, (xp, v) in enumerate(zip(x_pos, vals)):
         ax2.text(xp, v + yerr_hi[i] + 1000, f"{int(round(v)):,}", ha="center", va="bottom", fontsize=8.2, fontweight="bold")
     ax2.set_xticks(x_pos)
     ax2.set_xticklabels(years_lbl, fontsize=8.0)
-    ax2.set_ylim(0, 74000)
+    ax2.set_ylim(0, 68000)
     ax2.set_ylabel("Annual Live Births")
     ax2.set_title("B. Annual Totals vs. Counterfactual", fontsize=11.3, fontweight="bold")
     ax2.grid(True, axis="y")
@@ -247,16 +249,20 @@ def stage_datasets_code_and_bundle() -> None:
     cv = pd.read_csv(OUT_DIR / "backcast_cross_validation_results.csv")
     opt_meta = json.loads((OUT_DIR / "refined_option_b_metadata.json").read_text())
 
-    # Add educational static unanchored fallacy curve + refined OOS wave-to-wave predictions (sat_hill_conc)
-    PREWAR_GFR_MO = (57442.0 / 12.0) / (545428.0 / 1.0255)
+    sp = spec_from_file_location("val_mod", SRC_DIR / "04_validate_and_backcast.py")
+    val_mod = module_from_spec(sp)
+    sp.loader.exec_module(val_mod)
+
+    # Add educational static unanchored fallacy curve (on identical secular GFR baseline) + refined OOS wave-to-wave predictions
     STD_D = 365.25 / 12.0
     p_all = panel.copy()
+    gfr_all = val_mod.compute_baseline_gfr(p_all)
     p_all["c_static"] = 1.5918 * np.exp(-0.3705 * (p_all["acled_gaza_pv_fat_std"] / 1000.0))
     idx_o23 = p_all.index[p_all["month"] == "2023-10"][0]
     m_o23_rate = (p_all.loc[idx_o23, "acled_gaza_pv_fatalities"] * (STD_D / 25.0)) / 1000.0
     p_all.loc[idx_o23, "c_static"] = 1.5918 * ((6.0 / 31.0) + (25.0 / 31.0) * np.exp(-0.3705 * m_o23_rate))
     p_all["pred_static_unanchored"] = (
-        PREWAR_GFR_MO * p_all["wra_est"] * (p_all["days_in_month"] / STD_D)
+        gfr_all * p_all["wra_est"] * (p_all["days_in_month"] / STD_D)
         * (0.0142 * p_all["c_static"].shift(8) + 0.5850 * p_all["c_static"].shift(9) + 0.4008 * p_all["c_static"].shift(10))
     ).round(1)
     p_all["gest_kernel_fat"] = (
@@ -266,9 +272,6 @@ def stage_datasets_code_and_bundle() -> None:
     ).round(1)
     rec = rec.merge(p_all[["month", "pred_static_unanchored", "gest_kernel_fat"]], on="month", how="left")
 
-    sp = spec_from_file_location("val_mod", SRC_DIR / "04_validate_and_backcast.py")
-    val_mod = module_from_spec(sp)
-    sp.loader.exec_module(val_mod)
     p21 = panel[panel["month"] >= "2021-01"].copy().reset_index(drop=True)
     y21 = p21["health_births"].values
     m21 = p21["month"].values
@@ -284,6 +287,13 @@ def stage_datasets_code_and_bundle() -> None:
     def clean_records(df_in: pd.DataFrame) -> list[dict]:
         return json.loads(df_in.to_json(orient="records"))
 
+    blind_mle = int(opt_meta["unconstrained_blind_2024_mle"])
+    blind_mc = int(opt_meta["unconstrained_blind_2024_mean"])
+    blind_err = float(opt_meta["unconstrained_blind_2024_err_pct"])
+    err_sign = "+" if blind_err > 0 else ""
+    cal_h1 = int(opt_meta["calibrated_2024_h1"])
+    cal_h2 = int(opt_meta["calibrated_2024_h2"])
+
     dataset_catalog = [
         {
             "filename": "gaza_births_reconstructed_2023_2026.csv",
@@ -292,7 +302,7 @@ def stage_datasets_code_and_bundle() -> None:
             "rows": len(rec),
             "size_kb": round((DL_DATA / "gaza_births_reconstructed_2023_2026.csv").stat().st_size / 1024, 1),
             "path": "/files/data/gaza_births_reconstructed_2023_2026.csv",
-            "description": "48-month reconstructed Gaza birth trajectory with Stage A blind unconstrained v2 estimates (2024 = 38,474 MLE / 39,059 MC) and Stage B 38,000 MoH-calibrated monthly estimates & 95% intervals.",
+            "description": f"48-month reconstructed Gaza birth trajectory with Stage A blind unconstrained v2 estimates (2024 = {blind_mle:,} MLE / {blind_mc:,} MC), secular fertility-decline counterfactuals (<59k/yr), and Stage B 38,000 MoH-calibrated monthly estimates & 95% intervals.",
             "content": (DL_DATA / "gaza_births_reconstructed_2023_2026.csv").read_text(encoding="utf-8"),
         },
         {
@@ -401,7 +411,7 @@ def stage_datasets_code_and_bundle() -> None:
         {
             "id": "fig3",
             "title": "Figure 3 — Reconstructed 2023–2026 Monthly Births (Blind v2 & 38k-Calibrated) & Annual Totals",
-            "caption": "Left: 48-month trajectory comparing Stage A Blind Unconstrained v2 (2024 = 38,474 MLE, +1.25% vs MoH) and Stage B 38,000 MoH-Calibrated Ensemble (H1 = 25,609, H2 = 12,391) with 95% intervals. Right: Annual birth totals vs. seasonal counterfactual.",
+            "caption": f"Left: 48-month trajectory comparing Stage A Blind Unconstrained v2 (2024 = {blind_mle:,} MLE, {err_sign}{blind_err:.2f}% vs MoH) and Stage B 38,000 MoH-Calibrated Ensemble (H1 = {cal_h1:,}, H2 = {cal_h2:,}) with secular-trend counterfactual (<59k/yr). Right: Annual birth totals vs. counterfactual.",
             "png_path": "/files/figures/fig3_reconstructed_2023_2026_backcast.png",
             "svg_path": "/files/figures/fig3_reconstructed_2023_2026_backcast.svg",
             "png_kb": round((DL_FIGS / "fig3_reconstructed_2023_2026_backcast.png").stat().st_size / 1024, 1),

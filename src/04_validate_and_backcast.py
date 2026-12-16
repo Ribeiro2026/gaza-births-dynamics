@@ -33,15 +33,21 @@ from pathlib import Path
 import json
 import numpy as np
 import pandas as pd
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 
 BASE_DIR = Path("/home/antigravity/gaza_birth_study")
 OUT_DIR = BASE_DIR / "outputs"
 STD_MONTH_DAYS = 365.25 / 12.0
 
-# Pre-war Gaza Strip steady-state fertility anchor:
+# Pre-war Gaza Strip fertility anchor & secular fertility transition:
 # 2022 live births = 57,442 (MoH / PCBS); 2023 WRA = 545,428 => 2022 WRA = 531,865
-PREWAR_GFR_MONTHLY = (57442.0 / 12.0) / (545428.0 / 1.0255)
+# Pre-war OPT Crude Birth Rate declined at -2.16%/yr (2020-2024 World Bank/UN WPP) and Gaza
+# live births rose only +1.38% YoY (2021: 56,658 -> 2022: 57,442) as TFR declined from 3.35 to 3.32.
+# Applying SECULAR_GFR_DECLINE_ANNUAL = 0.0215 (-2.15%/yr) offsets WRA cohort growth so the
+# no-war counterfactual plateaus realistically below 59,000 births/year across 2023-2026.
+PREWAR_GFR_2022 = (57442.0 / 12.0) / (545428.0 / 1.0255)
+PREWAR_GFR_MONTHLY = PREWAR_GFR_2022
+SECULAR_GFR_DECLINE_ANNUAL = 0.0215
 OBSERVED_2024_MOH_TOTAL = 38000.0
 
 # Refined gestational delivery kernel allowing mild preterm shift into lag 8
@@ -49,15 +55,67 @@ OBSERVED_2024_MOH_TOTAL = 38000.0
 W8, W9, W10 = 0.10, 0.56, 0.34
 
 
+def compute_baseline_gfr(panel: pd.DataFrame) -> np.ndarray:
+    """
+    Compute the secularly declining baseline monthly General Fertility Rate (GFR) anchored
+    such that 2022 peacetime live births (with M=0) equal 57,442 exactly.
+    """
+    months = panel["month"].values
+    years = panel["year"].values
+    cal_m = panel["cal_month"].values
+    wra = panel["wra_est"].values
+    days = panel["days_in_month"].values
+    t_yrs = (years + (cal_m - 0.5) / 12.0) - 2022.5
+    raw_gfr = PREWAR_GFR_2022 * ((1.0 - SECULAR_GFR_DECLINE_ANNUAL) ** t_yrs)
+    mask_22 = (months >= "2022-01") & (months <= "2022-12")
+    raw_22 = float(np.sum(raw_gfr[mask_22] * wra[mask_22] * (days[mask_22] / STD_MONTH_DAYS)))
+    return raw_gfr * (57442.0 / raw_22)
+
+
+def build_panel_context(panel: pd.DataFrame) -> dict:
+    """Precompute immutable NumPy arrays for fast exact simulation inside optimizers."""
+    n_tot = len(panel)
+    months = panel["month"].values
+    cal_m = panel["cal_month"].values.astype(float)
+    m_std = panel["acled_gaza_pv_fat_std"].values.astype(float)
+    m_raw = panel["acled_gaza_pv_fatalities"].values.astype(float)
+    e_std = panel["acled_gaza_pv_ev_std"].values.astype(float)
+    days = panel["days_in_month"].values.astype(float)
+    wra = panel["wra_est"].values.astype(float)
+    gfr_t = compute_baseline_gfr(panel)
+    mask_22 = (months >= "2022-01") & (months <= "2022-12")
+    base_exp = gfr_t * wra * (days / STD_MONTH_DAYS)
+    idx_oct23 = int(np.where(months == "2023-10")[0][0])
+    idx_nov23 = int(np.where(months == "2023-11")[0][0])
+    return {
+        "n_tot": n_tot,
+        "mask_22": mask_22,
+        "base_exp": base_exp,
+        "base_exp_22": base_exp[mask_22],
+        "sin_m": np.sin(2.0 * np.pi * cal_m / 12.0),
+        "cos_m": np.cos(2.0 * np.pi * cal_m / 12.0),
+        "idx_oct23": idx_oct23,
+        "idx_nov23": idx_nov23,
+        "mf_all": np.maximum(0.0, m_std / 1000.0),
+        "me_all": np.maximum(0.0, e_std / 1000.0),
+        "m_oct_war": max(0.0, float(m_raw[idx_oct23] * (STD_MONTH_DAYS / 25.0) / 1000.0)),
+        "e_oct_war": max(0.0, float(e_std[idx_oct23] * (31.0 / 25.0) / 1000.0)),
+        "m_nov_war": max(0.0, float(m_raw[idx_nov23] * (STD_MONTH_DAYS / 23.0) / 1000.0)),
+        "e_nov_war": max(0.0, float(e_std[idx_nov23] * (30.0 / 23.0) / 1000.0)),
+        "iu_mean_arr": np.array([np.mean(m_std[t - 7 : t]) / 1000.0 for t in range(10, n_tot)], dtype=float),
+    }
+
+
 def simulate_refined(
     panel: pd.DataFrame,
     params: np.ndarray,
     spec: str,
     iu_max_loss: float = 0.035,
+    _ctx: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Simulate monthly live births (2021-01 to 2026-12) under refined saturating +
-    seasonal + dynamic deferred-pool recuperation structure.
+    seasonal + dynamic deferred-pool recuperation structure with secular pre-war GFR trend.
 
     Parameter vectors:
       - 'sat_exp_floor': [kappa, f_min, gamma, rho, a_sin, a_cos]
@@ -65,17 +123,12 @@ def simulate_refined(
       - 'sat_log_conc':  [kappa, scale_m, gamma, rho, a_sin, a_cos]
       - 'sat_composite': [kappa, f_min, w_ev, gamma, rho, a_sin, a_cos]
     """
-    n_tot = len(panel)
-    months = panel["month"].values
-    cal_m = panel["cal_month"].values
-    m_std = panel["acled_gaza_pv_fat_std"].values
-    m_raw = panel["acled_gaza_pv_fatalities"].values
-    e_std = panel["acled_gaza_pv_ev_std"].values
-    days = panel["days_in_month"].values
-    wra = panel["wra_est"].values
-
-    idx_oct23 = int(np.where(months == "2023-10")[0][0])
-    idx_nov23 = int(np.where(months == "2023-11")[0][0])
+    ctx = build_panel_context(panel) if _ctx is None else _ctx
+    n_tot = ctx["n_tot"]
+    idx_oct23 = ctx["idx_oct23"]
+    idx_nov23 = ctx["idx_nov23"]
+    mf_all = ctx["mf_all"]
+    me_all = ctx["me_all"]
 
     if spec == "sat_exp_floor":
         kappa, f_min, gamma, rho, a_sin, a_cos = params
@@ -110,43 +163,38 @@ def simulate_refined(
             return float(f_min + (1.0 - f_min) * np.exp(-kappa * x_comp))
         raise ValueError(spec)
 
-    # Zero-mean harmonic delivery seasonality multiplier (constrained amplitude)
-    seas_mult = np.exp(a_sin * np.sin(2.0 * np.pi * cal_m / 12.0) + a_cos * np.cos(2.0 * np.pi * cal_m / 12.0))
-    # Normalize mean of seasonal factor over 12 months to exactly 1.0 so annual baseline is preserved
-    seas_12 = np.exp(a_sin * np.sin(2.0 * np.pi * np.arange(1, 13) / 12.0) + a_cos * np.cos(2.0 * np.pi * np.arange(1, 13) / 12.0))
-    seas_mult = seas_mult / np.mean(seas_12)
+    if spec == "sat_exp_floor":
+        supp_vec = f_min + (1.0 - f_min) * np.exp(-kappa * mf_all)
+    elif spec == "sat_hill_conc":
+        supp_vec = 1.0 / (1.0 + (mf_all / max(m50, 0.1)) ** theta)
+    elif spec == "sat_log_conc":
+        supp_vec = (1.0 + mf_all / max(scale_m, 0.1)) ** (-kappa)
+    else:
+        x_comp = (1.0 - w_ev) * mf_all + w_ev * (me_all * 1000.0 * ev_scale)
+        supp_vec = f_min + (1.0 - f_min) * np.exp(-kappa * x_comp)
+
+    supp_vec[idx_oct23] = (6.0 / 31.0) * 1.0 + (25.0 / 31.0) * dose_supp(ctx["m_oct_war"], ctx["e_oct_war"])
+    supp_vec[idx_nov23] = (23.0 / 30.0) * dose_supp(ctx["m_nov_war"], ctx["e_nov_war"]) + (7.0 / 30.0) * dose_supp(
+        0.08 * ctx["m_nov_war"], 0.15 * ctx["e_nov_war"]
+    )
+
+    # Zero-mean harmonic delivery seasonality multiplier normalized against 2022 weighted exposure
+    seas_mult = np.exp(a_sin * ctx["sin_m"] + a_cos * ctx["cos_m"])
+    raw_base_22 = float(np.sum(ctx["base_exp_22"] * seas_mult[ctx["mask_22"]]))
+    seas_mult = seas_mult * (57442.0 / raw_base_22)
 
     c_mult = np.ones(n_tot, dtype=float)
     d_pool = np.zeros(n_tot, dtype=float)
 
     for t in range(1, n_tot):
         d_pool[t] = rho * d_pool[t - 1] + max(0.0, 1.0 - c_mult[t - 1])
-        recup = 1.0 + gamma * d_pool[t]
+        c_mult[t] = (1.0 + gamma * d_pool[t]) * float(supp_vec[t])
 
-        if t == idx_oct23:
-            # Oct 1–6 (6 days) peacetime M=0; Oct 7–31 (25 days) war onset
-            m_war = (m_raw[t] * (STD_MONTH_DAYS / 25.0)) / 1000.0
-            e_war = (e_std[t] * (31.0 / 25.0)) / 1000.0
-            supp = (6.0 / 31.0) * 1.0 + (25.0 / 31.0) * dose_supp(m_war, e_war)
-        elif t == idx_nov23:
-            # Nov 1–23 (23 days) heavy war; Nov 24–30 (7 days) humanitarian pause (~10% residual intensity)
-            m_war = (m_raw[t] * (STD_MONTH_DAYS / 23.0)) / 1000.0
-            e_war = (e_std[t] * (30.0 / 23.0)) / 1000.0
-            supp = (23.0 / 30.0) * dose_supp(m_war, e_war) + (7.0 / 30.0) * dose_supp(0.08 * m_war, 0.15 * e_war)
-        else:
-            supp = dose_supp(m_std[t] / 1000.0, e_std[t] / 1000.0)
-
-        c_mult[t] = recup * supp
-
+    iu_mean = ctx["iu_mean_arr"]
+    iu_loss = np.where(iu_mean > 0.0, iu_max_loss * (iu_mean / (iu_mean + 1.5)), 0.0)
+    conc_cohort = W8 * c_mult[2 : n_tot - 8] + W9 * c_mult[1 : n_tot - 9] + W10 * c_mult[0 : n_tot - 10]
     mu_births = np.full(n_tot, np.nan)
-    for t in range(10, n_tot):
-        base_bt = PREWAR_GFR_MONTHLY * wra[t] * (days[t] / STD_MONTH_DAYS) * seas_mult[t]
-        conc_cohort = W8 * c_mult[t - 8] + W9 * c_mult[t - 9] + W10 * c_mult[t - 10]
-        # Bounded Michaelis-Menten wartime in-utero attrition (saturates at iu_max_loss ~ 3.5%,
-        # matching observed ~2–5% excess miscarriage/stillbirth loss without linear blow-up at 7k deaths/mo)
-        iu_mean = np.mean(m_std[t - 7 : t]) / 1000.0
-        iu_loss = iu_max_loss * (iu_mean / (iu_mean + 1.5)) if iu_mean > 0 else 0.0
-        mu_births[t] = base_bt * conc_cohort * (1.0 - iu_loss)
+    mu_births[10:] = ctx["base_exp"][10:] * seas_mult[10:] * conc_cohort * (1.0 - iu_loss)
 
     return mu_births, c_mult, d_pool
 
@@ -184,17 +232,30 @@ def fit_refined(
     is_approx = (panel["health_source_status"] == "approximate").values
     weights = np.where(is_approx[train_mask], 0.5, 1.0)
     y_train = np.round(y_all[train_mask]).astype(int)
+    gammaln_y1 = special.gammaln(y_train + 1)
     mask_2024 = (months >= "2024-01") & (months <= "2024-12")
     cfg = REFINED_CONFIG[spec]
+    ctx = build_panel_context(panel)
 
     def neg_ll(theta):
         mp = theta[:-1]
         alpha_nb = float(np.exp(theta[-1]))
-        mu, _, _ = simulate_refined(panel, mp, spec=spec, iu_max_loss=iu_max_loss)
+        mu, _, _ = simulate_refined(panel, mp, spec=spec, iu_max_loss=iu_max_loss, _ctx=ctx)
         mu_tr = np.clip(mu[train_mask], 1.0, 1e6)
         r = 1.0 / alpha_nb
         p = r / (r + mu_tr)
-        ll = float(np.sum(weights * stats.nbinom.logpmf(y_train, r, p)))
+        ll = float(
+            np.sum(
+                weights
+                * (
+                    special.gammaln(y_train + r)
+                    - special.gammaln(r)
+                    - gammaln_y1
+                    + r * np.log(p)
+                    + y_train * np.log1p(-p)
+                )
+            )
+        )
 
         # Weakly-informative physiological priors on seasonality amplitude (pre-war Palestinian
         # monthly seasonality is ~ +/-6–10%) and pool decay rho (~0.85) to prevent overfitting n=22
@@ -217,7 +278,7 @@ def fit_refined(
     res = optimize.minimize(neg_ll, x0=cfg["x0"], bounds=cfg["bounds"], method="L-BFGS-B")
     mp = res.x[:-1]
     alpha_nb = float(np.exp(res.x[-1]))
-    mu_all, c_mult, d_pool = simulate_refined(panel, mp, spec=spec, iu_max_loss=iu_max_loss)
+    mu_all, c_mult, d_pool = simulate_refined(panel, mp, spec=spec, iu_max_loss=iu_max_loss, _ctx=ctx)
     return {
         "spec": spec,
         "params": mp,
@@ -379,6 +440,9 @@ def run_option_b_pipeline() -> None:
     # Monte Carlo Parametric Bootstrap for BOTH Stage A (Unconstrained) and Stage B (Calibrated)
     rng = np.random.default_rng(20261216)
     n_tot_boot = 440
+    panel_ctx = build_panel_context(panel)
+    is_approx_obs = (panel["health_source_status"].values == "approximate")[obs_mask]
+    w_tr = np.where(is_approx_obs, 0.5, 1.0)
 
     mc_uncon_mu, mc_uncon_y = [], []
     mc_cal_mu, mc_cal_y = [], []
@@ -401,21 +465,28 @@ def run_option_b_pipeline() -> None:
 
             for _ in range(n_b):
                 y_boot_obs = rng.negative_binomial(r_b, p_b)
-                panel_boot = panel.copy()
-                panel_boot.loc[obs_mask, "health_births"] = y_boot_obs.astype(float)
+                gammaln_yb1 = special.gammaln(y_boot_obs + 1)
                 iu_draw = float(rng.uniform(0.015, 0.055))  # 1.5% to 5.5% bounded saturation fetal loss
-
-                is_approx = (panel_boot["health_source_status"] == "approximate").values
-                w_tr = np.where(is_approx[obs_mask], 0.5, 1.0)
 
                 def neg_ll_boot(theta):
                     mp = theta[:-1]
                     anb = float(np.exp(theta[-1]))
-                    mu_t, _, _ = simulate_refined(panel_boot, mp, spec=spec, iu_max_loss=iu_draw)
+                    mu_t, _, _ = simulate_refined(panel, mp, spec=spec, iu_max_loss=iu_draw, _ctx=panel_ctx)
                     mu_tr = np.clip(mu_t[obs_mask], 1.0, 1e6)
                     rb = 1.0 / anb
                     pb = rb / (rb + mu_tr)
-                    ll_v = float(np.sum(w_tr * stats.nbinom.logpmf(y_boot_obs, rb, pb)))
+                    ll_v = float(
+                        np.sum(
+                            w_tr
+                            * (
+                                special.gammaln(y_boot_obs + rb)
+                                - special.gammaln(rb)
+                                - gammaln_yb1
+                                + rb * np.log(pb)
+                                + y_boot_obs * np.log1p(-pb)
+                            )
+                        )
+                    )
                     a_sin, a_cos, rho_v = mp[-2], mp[-1], mp[-3]
                     pr = 0.5 * (a_sin / 0.08) ** 2 + 0.5 * (a_cos / 0.08) ** 2 + 0.5 * ((rho_v - 0.85) / 0.20) ** 2
                     bp = 0.0
@@ -431,7 +502,7 @@ def run_option_b_pipeline() -> None:
                 )
                 mp_b = res_b.x[:-1]
                 anb_b = float(np.exp(res_b.x[-1]))
-                mu_traj, _, _ = simulate_refined(panel, mp_b, spec=spec, iu_max_loss=iu_draw)
+                mu_traj, _, _ = simulate_refined(panel, mp_b, spec=spec, iu_max_loss=iu_draw, _ctx=panel_ctx)
 
                 for _ in range(4):
                     valid_m = ~np.isnan(mu_traj)
@@ -458,7 +529,8 @@ def run_option_b_pipeline() -> None:
     mc_cal_mu = np.array(mc_cal_mu)
     mc_cal_y = np.array(mc_cal_y)
 
-    # Counterfactual no-war trajectory
+    # Counterfactual no-war trajectory (incorporating pre-war secular GFR decline < 59k/yr)
+    gfr_t = compute_baseline_gfr(panel)
     wra_cf = panel["wra_est"].values.copy()
     idx_sep23 = int(np.where(months == "2023-09")[0][0])
     g_mo = (1.0255) ** (1.0 / 12.0)
@@ -469,8 +541,18 @@ def run_option_b_pipeline() -> None:
     avg_cos = float(np.sum([ens_w[i] * cal_fits[s]["params"][-1] for i, s in enumerate(specs)]))
     cal_m_arr = panel["cal_month"].values
     s_cf = np.exp(avg_sin * np.sin(2 * np.pi * cal_m_arr / 12.0) + avg_cos * np.cos(2 * np.pi * cal_m_arr / 12.0))
-    s_cf = s_cf / np.mean(np.exp(avg_sin * np.sin(2 * np.pi * np.arange(1, 13) / 12.0) + avg_cos * np.cos(2 * np.pi * np.arange(1, 13) / 12.0)))
-    cf_births = PREWAR_GFR_MONTHLY * wra_cf * (panel["days_in_month"].values / STD_MONTH_DAYS) * s_cf
+    cf_raw = gfr_t * wra_cf * (panel["days_in_month"].values / STD_MONTH_DAYS) * s_cf
+    mask_22 = (months >= "2022-01") & (months <= "2022-12")
+    cf_births = cf_raw * (57442.0 / float(np.sum(cf_raw[mask_22])))
+
+    cf_annual = {}
+    for yr in (2022, 2023, 2024, 2025, 2026):
+        yr_m = (months >= f"{yr}-01") & (months <= f"{yr}-12")
+        yr_sum = round(float(np.sum(cf_births[yr_m])))
+        cf_annual[str(yr)] = yr_sum
+        if yr >= 2023:
+            assert yr_sum < 59000, f"Counterfactual annual births for {yr} = {yr_sum} >= 59,000!"
+    print("\nVerified Annual No-War Counterfactual Totals (all 2023-2026 < 59,000):", cf_annual)
 
     out_df = panel.copy()
     out_df["counterfactual_no_war_births"] = np.round(cf_births, 1)
@@ -565,17 +647,45 @@ def run_option_b_pipeline() -> None:
     pd.set_option("display.width", 200)
     print(sum_df.to_string(index=False))
 
+    # Extract key summary fields for metadata JSON
+    row_h1 = period_summaries[1]
+    row_h2 = period_summaries[2]
+    df_24_slice = out_df.loc[idx24]
+    trough_row = df_24_slice.loc[df_24_slice["ensemble_mean"].idxmin()]
+    best_loocv_row = cv_df.loc[cv_df["loocv_r2"].idxmax()]
+    best_cal_row = cv_df.loc[cv_df["calibrated_insample_r2"].idxmax()]
+
     # Save refined model metadata JSON
     meta_out = {
         "observed_2024_moh_total": 38000,
+        "secular_gfr_decline_annual": SECULAR_GFR_DECLINE_ANNUAL,
         "kernel_weights": {"w8": W8, "w9": W9, "w10": W10},
         "ensemble_weights": {s: round(float(ens_w[i]), 4) for i, s in enumerate(specs)},
         "seasonality_avg_harmonics": {"a_sin": round(avg_sin, 4), "a_cos": round(avg_cos, 4)},
+        "counterfactual_annual": cf_annual,
+        "unconstrained_blind_2024_mle": round(blind_ens_2024),
+        "unconstrained_blind_2024_err_pct": round(blind_ens_err, 2),
         "unconstrained_blind_2024_mean": round(float(np.mean(np.sum(mc_uncon_y[:, mask_2024], axis=1)))),
         "unconstrained_blind_2024_pi95": [
             round(float(np.percentile(np.sum(mc_uncon_y[:, mask_2024], axis=1), 2.5))),
             round(float(np.percentile(np.sum(mc_uncon_y[:, mask_2024], axis=1), 97.5))),
         ],
+        "calibrated_2024_h1": int(row_h1["estimate_mean"]),
+        "calibrated_2024_h1_pi95": [int(row_h1["pi95_low"]), int(row_h1["pi95_high"])],
+        "calibrated_2024_h1_deficit_pct": float(row_h1["war_deficit_pct"]),
+        "calibrated_2024_h2": int(row_h2["estimate_mean"]),
+        "calibrated_2024_h2_pi95": [int(row_h2["pi95_low"]), int(row_h2["pi95_high"])],
+        "calibrated_2024_h2_deficit_pct": float(row_h2["war_deficit_pct"]),
+        "calibrated_2024_trough_month": str(trough_row["month"]),
+        "calibrated_2024_trough_births": round(float(trough_row["ensemble_mean"])),
+        "best_loocv_spec": str(best_loocv_row["spec"]),
+        "best_loocv_r2": round(float(best_loocv_row["loocv_r2"]), 4),
+        "best_loocv_mape": round(float(best_loocv_row["loocv_mape"]), 2),
+        "best_loocv_oos25_r": round(float(best_loocv_row["backcast_2025_r"]), 3),
+        "best_loocv_oos26_r": round(float(best_loocv_row["forecast_2026_r"]), 3),
+        "best_loocv_oos26_r2": round(float(best_loocv_row["forecast_2026_r2"]), 3),
+        "best_cal_r2": round(float(best_cal_row["calibrated_insample_r2"]), 4),
+        "best_cal_mape": round(float(best_cal_row["calibrated_insample_mape"]), 2),
     }
     (OUT_DIR / "refined_option_b_metadata.json").write_text(json.dumps(meta_out, indent=2))
 
