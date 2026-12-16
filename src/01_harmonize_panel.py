@@ -10,9 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-BASE_DIR = Path("/home/antigravity/gaza_birth_study")
-DATA_DIR = BASE_DIR / "data"
-OUT_DIR = BASE_DIR / "outputs"
+from project_paths import ROOT as BASE_DIR, DATA_DIR, OUT_DIR, FIG_DIR, BUILD_DIR
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 STD_MONTH_DAYS = 365.25 / 12.0  # 30.4375 days
@@ -211,4 +209,8 @@ def build_monthly_panel() -> pd.DataFrame:
 
 
 if __name__ == "__main__":
+    required = ["hdx_hapi_conflict_event_pse.csv", "acled_palestine_political_violence_monthly.xlsx", "hdx_hapi_population_pse.csv"]
+    missing = [name for name in required if not (DATA_DIR / name).is_file()]
+    if missing:
+        raise SystemExit("Raw upstream inputs not bundled: " + ", ".join(missing) + ". Use python src/00_prepare_snapshot.py for snapshot replication.")
     build_monthly_panel()

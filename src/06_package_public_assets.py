@@ -16,16 +16,10 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
-BASE_DIR = Path("/home/antigravity/gaza_birth_study")
-DATA_DIR = BASE_DIR / "data"
-OUT_DIR = BASE_DIR / "outputs"
-FIG_DIR = BASE_DIR / "figures"
+from project_paths import ROOT as BASE_DIR, DATA_DIR, OUT_DIR, FIG_DIR, BUILD_DIR
 SRC_DIR = BASE_DIR / "src"
-ARTIFACT_DIR = Path(
-    "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/79a3e456-7181-4b5f-8743-8dd00185c1bb"
-)
 
-STAGING_DIR = BASE_DIR / "staged_downloads"
+STAGING_DIR = BUILD_DIR / "staged_downloads"
 DL_DATA = STAGING_DIR / "data"
 DL_FIGS = STAGING_DIR / "figures"
 DL_CODE = STAGING_DIR / "code"
@@ -68,8 +62,6 @@ def export_publication_figures() -> None:
         plt.close(fig)
         shutil.copy2(png_p, DL_FIGS / f"{stem}.png")
         shutil.copy2(svg_p, DL_FIGS / f"{stem}.svg")
-        if ARTIFACT_DIR.exists():
-            shutil.copy2(png_p, ARTIFACT_DIR / f"{stem}.png")
 
     # Figure 1: ACLED Fatalities & +9m Mirror Tracking
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12.2, 8.5), gridspec_kw={"height_ratios": [1, 1.18]})
@@ -115,7 +107,7 @@ def export_publication_figures() -> None:
     ci_bound = 1.96 / np.sqrt(22)
     ax1.axhspan(-ci_bound, ci_bound, color="#94a3b8", alpha=0.18, label="95% White-Noise Null Band")
     ax1.plot(ccf["lag_k"], ccf["r_linear"], color="#1d4e89", lw=2.3, marker="o", ms=5, label="Linear Pearson r(k)")
-    ax1.plot(ccf["lag_k"], ccf["r_prewhitened"], color="#b93829", lw=2.1, ls="--", marker="s", ms=4.8, label="AR(1) Pre-Whitened CCF (Causal Shock)")
+    ax1.plot(ccf["lag_k"], ccf["r_prewhitened"], color="#b93829", lw=2.1, ls="--", marker="s", ms=4.8, label="AR(1) Pre-Whitened CCF (Association)")
     ax1.axvline(0, color="#64748b", ls=":", lw=1.2)
     ax1.axvline(9, color="#15803d", ls="--", lw=1.5, label="9-Month Gestation Lag (k = 9)")
     ax1.set_title("A. Cross-Correlation Profile Across Lags (-4 to +14 Mo.)", fontsize=11.5, fontweight="bold")
@@ -213,9 +205,7 @@ def stage_datasets_code_and_bundle() -> None:
     acled_clean = panel[acled_cols].copy()
     acled_clean.to_csv(DL_DATA / "acled_gaza_monthly_conflict_2018_2026.csv", index=False)
 
-    pop = pd.read_csv(DATA_DIR / "hdx_hapi_population_pse.csv", comment="#")
-    gaza_pop = pop[pop["admin1_name"] == "Gaza Strip"].copy()
-    gaza_pop.to_csv(DL_DATA / "gaza_wra_population_baseline_2023.csv", index=False)
+    shutil.copy2(DATA_DIR / "gaza_wra_population_baseline_2023.csv", DL_DATA / "gaza_wra_population_baseline_2023.csv")
 
     shutil.copy2(DATA_DIR / "gaza-monthly-birth-counts-2025-2026-assumed.csv", DL_DATA / "gaza-monthly-birth-counts-2025-2026-assumed.csv")
     for csv_name in [
@@ -229,8 +219,7 @@ def stage_datasets_code_and_bundle() -> None:
         shutil.copy2(OUT_DIR / csv_name, DL_DATA / csv_name)
 
     req_txt = "numpy>=2.0\npandas>=2.2\nscipy>=1.13\nstatsmodels>=0.14\nmatplotlib>=3.9\nopenpyxl>=3.1\nscikit-learn>=1.5\n"
-    (BASE_DIR / "requirements.txt").write_text(req_txt)
-    (DL_CODE / "requirements.txt").write_text(req_txt)
+    shutil.copy2(BASE_DIR / "requirements.txt", DL_CODE / "requirements.txt")
     shutil.copy2(BASE_DIR / "README.md", DL_CODE / "README.md")
     for cf in sorted(SRC_DIR.glob("*.py")):
         shutil.copy2(cf, DL_CODE / cf.name)
@@ -241,6 +230,11 @@ def stage_datasets_code_and_bundle() -> None:
             for fp in sorted(folder_path.iterdir()):
                 arcname = fp.name if fp.name in ("README.md", "requirements.txt") else f"{folder_name}/{fp.name}"
                 zf.write(fp, arcname=arcname)
+        zf.write(BASE_DIR / "run_replication.py", arcname="run_replication.py")
+        for folder in ("docs", "tests"):
+            for fp in sorted((BASE_DIR / folder).glob("*")):
+                if fp.is_file():
+                    zf.write(fp, arcname=f"{folder}/{fp.name}")
 
     rec = pd.read_csv(OUT_DIR / "gaza_births_reconstructed_2023_2026.csv")
     ccf = pd.read_csv(OUT_DIR / "lag_cross_correlation_profile.csv")
@@ -347,12 +341,12 @@ def stage_datasets_code_and_bundle() -> None:
         },
         {
             "filename": "lag_cross_correlation_profile.csv",
-            "title": "Lag Cross-Correlation & Pre-Whitened Causal Diagnostics (-4 to +14 Mo.)",
+            "title": "Lag Cross-Correlation & Pre-Whitened Association Diagnostics (-4 to +14 Mo.)",
             "category": "Diagnostics",
             "rows": len(ccf),
             "size_kb": round((DL_DATA / "lag_cross_correlation_profile.csv").stat().st_size / 1024, 1),
             "path": "/files/data/lag_cross_correlation_profile.csv",
-            "description": "Pearson linear, log-log, Spearman rank, AR(1) pre-whitened, and first-differenced correlations across placebo leads and causal gestation lags.",
+            "description": "Pearson linear, log-log, Spearman rank, AR(1) pre-whitened, and first-differenced correlations across placebo leads and hypothesized gestational lags.",
             "content": (DL_DATA / "lag_cross_correlation_profile.csv").read_text(encoding="utf-8"),
         },
         {
@@ -401,7 +395,7 @@ def stage_datasets_code_and_bundle() -> None:
         {
             "id": "fig2",
             "title": "Figure 2 — Cross-Correlation Lag Spectrum (-4 to +14 Mo.) & Dose–Response Fit",
-            "caption": "Left: Raw Pearson r(k) and AR(1) pre-whitened causal shock correlation peaking sharply at k = 9 months while null at placebo leads and k = 0. Right: Empirical dose–response scatter and semi-log fit across 2025–2026.",
+            "caption": "Left: Raw Pearson r(k) and AR(1) pre-whitened filtered association peaking sharply at k = 9 months while null at placebo leads and k = 0. Right: Empirical dose–response scatter and semi-log fit across 2025–2026.",
             "png_path": "/files/figures/fig2_ccf_and_dose_response.png",
             "svg_path": "/files/figures/fig2_ccf_and_dose_response.svg",
             "png_kb": round((DL_FIGS / "fig2_ccf_and_dose_response.png").stat().st_size / 1024, 1),
@@ -428,7 +422,7 @@ def stage_datasets_code_and_bundle() -> None:
         ("04_validate_and_backcast.py", "Option B: Stage A blind seasonal/saturating models + Stage B 38k MoH benchmark calibration"),
         ("05_generate_figures.py", "Standalone diagnostic and backcast figure generator"),
         ("06_package_public_assets.py", "Vector SVG export, replication ZIP builder & standalone web bundle packager"),
-        ("requirements.txt", "Python package versions for exact environment reproduction"),
+        ("requirements.txt", "Python minimum dependency versions"),
         ("README.md", "Project documentation and sequential execution instructions"),
     ]:
         fp = DL_CODE / fn
@@ -492,15 +486,8 @@ def stage_datasets_code_and_bundle() -> None:
         "code_files": code_catalog,
     }
 
-    bundle_path = BASE_DIR / "webapp_data_bundle.json"
+    bundle_path = BUILD_DIR / "webapp_data_bundle.json"
     bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
-    shutil.copy2(bundle_path, BASE_DIR / "webapp" / "src" / "data" / "studyBundle.json")
-
-    # Sync staged files to webapp/public/files
-    pub_files = BASE_DIR / "webapp" / "public" / "files"
-    if pub_files.exists():
-        shutil.rmtree(pub_files)
-    shutil.copytree(STAGING_DIR, pub_files)
     print(f"Repackaged all Option B assets -> studyBundle.json ({bundle_path.stat().st_size/1024:.1f} KB) & ZIP ({zip_path.stat().st_size/1024:.1f} KB)")
 
 
