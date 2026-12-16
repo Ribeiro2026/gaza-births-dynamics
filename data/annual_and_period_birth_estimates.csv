@@ -1,0 +1,11 @@
+period,start,end,counterfactual_no_war,estimate_mean,estimate_median,pi95_low,pi95_high,war_deficit_mean,war_deficit_pct
+2024 Full Year — Unconstrained Blind Backcast (v2 Refined),2024-01,2024-12,60520,39059,38811,35144,44188,-21462,-35.46
+2024 H1 — Calibrated to 38k MoH (Pre-War Conceptions),2024-01,2024-06,27234,25609,25633,23891,27346,-1625,-5.97
+2024 H2 — Calibrated to 38k MoH (+9m Onset Cliff),2024-07,2024-12,33286,12391,12367,10654,14109,-20895,-62.77
+"2024 Full Year — Official MoH Benchmark (38,000)",2024-01,2024-12,60520,38000,38000,38000,38000,-22520,-37.21
+First 9 Months of War (Oct 2023 - Jun 2024),2023-10,2024-06,44372,41762,41703,39211,44382,-2609,-5.88
+2025 Full Year (Observed MoH CSV),2025-01,2025-12,61903,50224,50224,50224,50224,-11679,-18.87
+2026 Jan-Oct (Observed MoH CSV),2026-01,2026-10,51291,43519,43519,43519,43519,-7772,-15.15
+2026 Nov-Dec (Nowcast Tail),2026-11,2026-12,12190,13809,13772,11041,16806,1618,13.28
+2026 Full Year (Observed Jan-Oct + Nowcast Nov-Dec),2026-01,2026-12,63482,57328,57290,54560,60325,-6154,-9.69
+Cumulative 3-Year Wartime Window (2024-01 to 2026-12),2024-01,2026-12,185905,145552,145514,142784,148549,-40353,-21.71
