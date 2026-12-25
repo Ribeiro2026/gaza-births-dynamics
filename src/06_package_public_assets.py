@@ -85,22 +85,24 @@ def export_publication_figures() -> None:
     ax1.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
     ax1.xaxis.set_major_locator(mdates.MonthLocator(interval=4))
 
-    obs_25_26 = rec[(rec["month"] >= "2025-01") & (rec["month"] <= "2026-10")].copy()
+    obs_25_26 = rec[(rec["month"] >= "2025-01") & (rec["month"] <= "2026-12")].copy()
     ax2.plot(obs_25_26["dt"], obs_25_26["health_births_std"], color="#1d4e89", lw=2.6, marker="o", ms=5.5, label="MoH Live Births (Standardized to 30.44d Month)")
     moi_sub = obs_25_26.dropna(subset=["interior_births_std"])
     ax2.plot(moi_sub["dt"], moi_sub["interior_births_std"], color="#0e7490", lw=1.8, ls="--", marker="s", ms=4.5, label="MoI Civil Birth Registrations (Std.)")
     ax2.set_ylabel("Standardized Monthly Live Births", fontsize=10.5, color="#1d4e89")
-    ax2.set_ylim(1500, 7200)
+    ax2.set_ylim(1500, 7500)
     ax2.tick_params(axis="y", labelcolor="#1d4e89")
     ax2.grid(True)
 
     ax2_r = ax2.twinx()
-    ax2_r.plot(obs_25_26["dt"], obs_25_26["gest_kernel_fat"], color="#b93829", lw=2.2, ls="-.", marker="^", ms=4.5, label="Lagged ACLED Fatality Kernel (t-9 / t-10, Inverted Axis)")
+    ax2_r.plot(obs_25_26["dt"], obs_25_26["gest_kernel_fat"], color="#b93829", lw=2.2, ls="-.", marker="^", ms=4.5, label="Fitted 9–10m ACLED Fatality Kernel (Inverted Axis)")
     ax2_r.set_ylim(-150, 3050)
     ax2_r.invert_yaxis()
     ax2_r.set_ylabel("Lagged ACLED Fatalities 9–10 Mo. Earlier (Inverted)", fontsize=10.5, color="#b93829")
     ax2_r.tick_params(axis="y", labelcolor="#b93829")
-    ax2.set_title("B. 2025–2026 Monthly Birth Counts Mirror ACLED Fatalities 9–10 Months Earlier (Kernel r = -0.93, p = 3.2e-10)", fontsize=12, fontweight="bold", loc="left")
+    from scipy import stats as _st
+    _kr, _kp = _st.pearsonr(obs_25_26["gest_kernel_fat"], obs_25_26["health_births_std"])
+    ax2.set_title(f"B. 2025–2026 Monthly Birth Counts Mirror ACLED Fatalities 9–10 Months Earlier (Fitted 9–10m Kernel r = {_kr:.2f}, p = {_kp:.1e})", fontsize=11.4, fontweight="bold", loc="left")
     ax2.xaxis.set_major_formatter(mdates.DateFormatter("%Y-%m"))
     ax2.xaxis.set_major_locator(mdates.MonthLocator(interval=2))
     l1, lb1 = ax2.get_legend_handles_labels()
@@ -112,7 +114,7 @@ def export_publication_figures() -> None:
     # Figure 2: Cross-Correlation Lag Spectrum & Dose-Response
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 5.3))
     ax1.axhline(0, color="#475569", lw=1)
-    ci_bound = 1.96 / np.sqrt(22)
+    ci_bound = 1.96 / np.sqrt(len(obs_25_26))
     ax1.axhspan(-ci_bound, ci_bound, color="#94a3b8", alpha=0.18, label="95% White-Noise Null Band")
     ax1.plot(ccf["lag_k"], ccf["r_linear"], color="#1d4e89", lw=2.3, marker="o", ms=5, label="Linear Pearson r(k)")
     ax1.plot(ccf["lag_k"], ccf["r_prewhitened"], color="#b93829", lw=2.1, ls="--", marker="s", ms=4.8, label="AR(1) Pre-Whitened CCF (Causal Shock)")
@@ -127,19 +129,21 @@ def export_publication_figures() -> None:
     ax1.legend(loc="lower left", fontsize=8.3, frameon=True, facecolor="white", framealpha=0.92)
 
     ax2.scatter(obs_25_26["gest_kernel_fat"], obs_25_26["health_births_std"], c=np.arange(len(obs_25_26)), cmap="YlGnBu", s=65, edgecolor="#16191d", linewidth=0.7, zorder=4)
-    offsets = {"2025-04": (7, -11), "2025-11": (7, 4), "2026-04": (7, 5), "2026-05": (-46, -12), "2026-07": (7, 5), "2026-10": (8, 4)}
+    offsets = {"2025-04": (7, -11), "2025-11": (7, 4), "2026-04": (7, 5), "2026-05": (-46, -12), "2026-07": (7, 5), "2026-10": (9, 3), "2026-11": (9, 2), "2026-12": (-16, -26)}
     for _, r_row in obs_25_26.iterrows():
         m_lbl = r_row["month"]
         if m_lbl in offsets:
             ax2.annotate(m_lbl, (r_row["gest_kernel_fat"], r_row["health_births_std"]), textcoords="offset points", xytext=offsets[m_lbl], fontsize=8.2, fontweight="bold")
     x_grid = np.linspace(0, 3150, 200)
     slope, intercept = np.polyfit(obs_25_26["gest_kernel_fat"], np.log(obs_25_26["health_births_std"]), 1)
-    ax2.plot(x_grid, np.exp(intercept + slope * x_grid), color="#b93829", lw=2.2, label="Semi-Log Fit (R² = 83.6%)")
+    _ly = np.log(obs_25_26["health_births_std"])
+    _r2 = 1 - np.sum((_ly - (intercept + slope * obs_25_26["gest_kernel_fat"])) ** 2) / np.sum((_ly - _ly.mean()) ** 2)
+    ax2.plot(x_grid, np.exp(intercept + slope * x_grid), color="#b93829", lw=2.2, label=f"Semi-Log Fit (R² = {_r2*100:.1f}%)")
     ax2.axhline(4787, color="#475569", ls=":", lw=1.4, label="2022 Peacetime Baseline (4,787/mo)")
     ax2.set_xlim(-80, 3300)
     ax2.set_ylim(1650, 7700)
     ax2.set_title("B. Conception-Lag Fatalities vs. Standardized Births", fontsize=11.5, fontweight="bold")
-    ax2.set_xlabel("Gestational-Weighted ACLED Fatalities 9–10 Mo. Prior (Std.)")
+    ax2.set_xlabel("Fitted 9–10 Mo. Lag ACLED Fatality Kernel (Std.)")
     ax2.set_ylabel("Standardized Monthly Live Births (30.44d Month)")
     ax2.grid(True)
     ax2.legend(loc="upper right", fontsize=8.5, frameon=True)
@@ -157,8 +161,9 @@ def export_publication_figures() -> None:
     ax1.plot(b24["dt"], b24["ensemble_mean"], color="#92400e", lw=2.6, marker="D", ms=5.0, label="2024 Calibrated Monthly Backcast (Sum = 38,000)")
     obs_p = rec[rec["health_births"].notna()]
     ax1.plot(obs_p["dt"], obs_p["health_births"], color="#1d4e89", lw=2.5, marker="o", ms=5.4, zorder=5, label="Observed 2025–2026 Births (MoH CSV)")
-    now_p = rec[rec["month"] >= "2026-11"]
-    ax1.plot(now_p["dt"], now_p["ensemble_mean"], color="#15803d", lw=2.3, marker="s", ms=5.4, zorder=5, label="Nov–Dec 2026 Nowcast")
+    now_p = rec[(rec["month"] >= "2025-01") & rec["health_births"].isna()]
+    if len(now_p):
+        ax1.plot(now_p["dt"], now_p["ensemble_mean"], color="#15803d", lw=2.3, marker="s", ms=5.4, zorder=5, label="2026 Nowcast")
 
     ax1.axvline(pd.Timestamp("2023-10-07"), color="#b93829", ls="--", lw=1.3)
     ax1.axvline(pd.Timestamp("2024-07-01"), color="#1d4e89", ls="--", lw=1.5)
@@ -177,7 +182,7 @@ def export_publication_figures() -> None:
     row_25 = ann[ann["period"].str.startswith("2025 Full Year")].iloc[0]
     row_26 = ann[ann["period"].str.startswith("2026 Full Year")].iloc[0]
 
-    years_lbl = ["2022\nPre-War\n(MoH)", "2024\nBlind v2\n(95% PI)", "2024\nMoH Total\n(Calib.)", "2025\nObserved\n(CSV)", "2026\nObs+Now\n(95% PI)"]
+    years_lbl = ["2022\nPre-War\n(MoH)", "2024\nBlind v2\n(95% PI)", "2024\nMoH Total\n(Calib.)", "2025\nObserved\n(CSV)", "2026\nObserved\n(CSV)"]
     vals = [57442, row_24_uncon["estimate_mean"], row_24_cal["estimate_mean"], row_25["estimate_mean"], row_26["estimate_mean"]]
     cf_vals = [57442, row_24_uncon["counterfactual_no_war"], row_24_cal["counterfactual_no_war"], row_25["counterfactual_no_war"], row_26["counterfactual_no_war"]]
     yerr_lo = [0, row_24_uncon["estimate_mean"] - row_24_uncon["pi95_low"], 0, 0, row_26["estimate_mean"] - row_26["pi95_low"]]
@@ -277,7 +282,7 @@ def stage_datasets_code_and_bundle() -> None:
     m21 = p21["month"].values
     obs_m = ~np.isnan(y21)
     m_25 = obs_m & (m21 >= "2025-01") & (m21 <= "2025-12")
-    m_26 = obs_m & (m21 >= "2026-01") & (m21 <= "2026-10")
+    m_26 = obs_m & (m21 >= "2026-01") & (m21 <= "2026-12")
     fit_26_only = val_mod.fit_refined(p21, m_26, "sat_hill_conc", constrain_2024_total=None)
     fit_25_only = val_mod.fit_refined(p21, m_25, "sat_hill_conc", constrain_2024_total=None)
     p21["oos_backcast_from_2026"] = np.round(fit_26_only["mu_all"], 1)
@@ -293,6 +298,13 @@ def stage_datasets_code_and_bundle() -> None:
     err_sign = "+" if blind_err > 0 else ""
     cal_h1 = int(opt_meta["calibrated_2024_h1"])
     cal_h2 = int(opt_meta["calibrated_2024_h2"])
+
+    from scipy import stats as _stats
+    _obs_diag = p_all[p_all["health_births_std"].notna() & p_all["gest_kernel_fat"].notna()]
+    _n_obs = int(len(_obs_diag))
+    _kr_val, _kp_val = _stats.pearsonr(_obs_diag["gest_kernel_fat"], _obs_diag["health_births_std"])
+    _lag0_row = ccf.loc[ccf["lag_k"] == 0].iloc[0]
+    _lag9_row = ccf.loc[ccf["lag_k"] == 9].iloc[0]
 
     dataset_catalog = [
         {
@@ -322,7 +334,7 @@ def stage_datasets_code_and_bundle() -> None:
             "rows": 24,
             "size_kb": round((DL_DATA / "gaza-monthly-birth-counts-2025-2026-assumed.csv").stat().st_size / 1024, 1),
             "path": "/files/data/gaza-monthly-birth-counts-2025-2026-assumed.csv",
-            "description": "Compiled Palestinian Ministry of Health live births (2025-01 to 2026-10) and Ministry of Interior civil birth registrations (2026-02 to 2026-10) with source URLs.",
+            "description": "Compiled Palestinian Ministry of Health live births (2025-01 to 2026-12) and Ministry of Interior civil birth registrations (2026-02 to 2026-10) with source URLs.",
             "content": (DL_DATA / "gaza-monthly-birth-counts-2025-2026-assumed.csv").read_text(encoding="utf-8"),
         },
         {
@@ -357,7 +369,7 @@ def stage_datasets_code_and_bundle() -> None:
         },
         {
             "filename": "backcast_cross_validation_results.csv",
-            "title": "Refined Wave-to-Wave Validation, 22-Fold LOOCV & Blind 2024 Accuracy",
+            "title": "Refined Wave-to-Wave Validation, 24-Fold LOOCV & Blind 2024 Accuracy",
             "category": "Diagnostics",
             "rows": len(cv),
             "size_kb": round((DL_DATA / "backcast_cross_validation_results.csv").stat().st_size / 1024, 1),
@@ -391,7 +403,7 @@ def stage_datasets_code_and_bundle() -> None:
         {
             "id": "fig1",
             "title": "Figure 1 — Monthly ACLED Conflict Fatalities & +9-Month Mirror Tracking of Births",
-            "caption": "Top: Gaza Strip monthly political-violence and civilian-targeting fatalities (Jan 2023 – Nov 2026). Bottom: 2025–2026 standardized MoH & MoI birth counts overlaid against the inverted 9–10 month lagged ACLED fatality kernel (r = -0.931).",
+            "caption": f"Top: Gaza Strip monthly political-violence and civilian-targeting fatalities (Jan 2023 – Nov 2026). Bottom: 2025–2026 standardized MoH & MoI birth counts overlaid against the inverted fitted 9–10 month lagged ACLED fatality kernel (r = {_kr_val:.3f}, n = {_n_obs}).",
             "png_path": "/files/figures/fig1_aligned_mortality_and_births.png",
             "svg_path": "/files/figures/fig1_aligned_mortality_and_births.svg",
             "png_kb": round((DL_FIGS / "fig1_aligned_mortality_and_births.png").stat().st_size / 1024, 1),
@@ -472,13 +484,23 @@ def stage_datasets_code_and_bundle() -> None:
 
     bundle = {
         "meta": {
-            "generated_date": "2026-12-16",
+            "generated_date": "2026-12-25",
             "zip_path": "/files/gaza_birth_study_replication_package.zip",
             "zip_size_kb": round(zip_path.stat().st_size / 1024, 1),
             "prewar_2022_births": 57442,
             "prewar_2022_monthly_avg": 4786.8,
             "wra_2023_baseline": 545428,
             "observed_2024_moh_total": 38000,
+            "n_obs": _n_obs,
+            "kernel_r": round(float(_kr_val), 4),
+            "kernel_p": float(_kp_val),
+            "kernel_r2_pct": round(float(_kr_val ** 2 * 100), 1),
+            "lag0_r": round(float(_lag0_row["r_linear"]), 4),
+            "lag0_p": round(float(_lag0_row["p_linear"]), 4),
+            "lag9_r": round(float(_lag9_row["r_linear"]), 4),
+            "lag9_p": float(_lag9_row["p_linear"]),
+            "lag9_pw_r": round(float(_lag9_row["r_prewhitened"]), 4),
+            "lag9_pw_p": round(float(_lag9_row["p_prewhitened"]), 4),
             "option_b": opt_meta,
         },
         "panel_2018_2026": clean_records(panel[panel_slim_cols]),

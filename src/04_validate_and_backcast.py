@@ -20,11 +20,11 @@ Addresses the six structural refinements identified against the official 2024 Mo
     4. Exact mid-month ceasefire day-weighting for Oct 2023 (Oct 1–6 peace) and Nov 24–Dec 1,
        2023 (7-day humanitarian pause).
     Tests honest out-of-sample accuracy against 2024 MoH = 38,000 AND runs full wave-to-wave
-    cross-validation (2026->2025, 2025->2026, 22-fold LOOCV).
+    cross-validation (2026->2025, 2025->2026, 24-fold LOOCV).
 
   Stage B — JOINT-LIKELIHOOD BENCHMARK-CALIBRATED BACKCAST (Anchored to 2024 MoH = 38,000):
     Incorporates the observed 2024 MoH annual total (38,000 live births) directly into the
-    joint likelihood alongside the 22 monthly 2025–2026 MoH observations. This pins down
+    joint likelihood alongside the 24 monthly 2025–2026 MoH observations. This pins down
     the exact high-fatality saturation floor (3,000–9,000 deaths/mo), narrows 2024 monthly
     prediction intervals, and produces exact Denton-reconciled monthly allocations summing
     precisely to 38,000.
@@ -258,7 +258,7 @@ def fit_refined(
         )
 
         # Weakly-informative physiological priors on seasonality amplitude (pre-war Palestinian
-        # monthly seasonality is ~ +/-6–10%) and pool decay rho (~0.85) to prevent overfitting n=22
+        # monthly seasonality is ~ +/-6–10%) and pool decay rho (~0.85) to prevent overfitting n=24
         a_sin, a_cos = mp[-2], mp[-1]
         rho_val = mp[-3]
         prior_pen = (
@@ -318,7 +318,7 @@ def run_option_b_pipeline() -> None:
     y_all = panel["health_births"].values
     obs_mask = ~np.isnan(y_all)
     mask_2025 = obs_mask & (months >= "2025-01") & (months <= "2025-12")
-    mask_2026 = obs_mask & (months >= "2026-01") & (months <= "2026-10")
+    mask_2026 = obs_mask & (months >= "2026-01") & (months <= "2026-12")
     mask_2024 = (months >= "2024-01") & (months <= "2024-12")
     mask_2024_h1 = (months >= "2024-01") & (months <= "2024-06")
     mask_2024_h2 = (months >= "2024-07") & (months <= "2024-12")
@@ -335,7 +335,7 @@ def run_option_b_pipeline() -> None:
         uncon_fits[spec] = f_full
         ins = eval_metrics(y_all[obs_mask], f_full["mu_all"][obs_mask], f_full["alpha_nb"])
 
-        # Out-of-sample wave tests + 22-fold LOOCV
+        # Out-of-sample wave tests + 24-fold LOOCV
         f_26 = fit_refined(panel, mask_2026, spec, constrain_2024_total=None)
         oos_25 = eval_metrics(y_all[mask_2025], f_26["mu_all"][mask_2025], f_26["alpha_nb"])
 
@@ -628,8 +628,8 @@ def run_option_b_pipeline() -> None:
         summarize_window("First 9 Months of War (Oct 2023 - Jun 2024)", "2023-10", "2024-06", mc_cal_y, False),
         summarize_window("2025 Full Year (Observed MoH CSV)", "2025-01", "2025-12", mc_cal_y, True),
         summarize_window("2026 Jan-Oct (Observed MoH CSV)", "2026-01", "2026-10", mc_cal_y, True),
-        summarize_window("2026 Nov-Dec (Nowcast Tail)", "2026-11", "2026-12", mc_cal_y, False),
-        summarize_window("2026 Full Year (Observed Jan-Oct + Nowcast Nov-Dec)", "2026-01", "2026-12", mc_cal_y, True),
+        summarize_window("2026 Nov-Dec (Observed MoH CSV)", "2026-11", "2026-12", mc_cal_y, True),
+        summarize_window("2026 Full Year (Observed MoH CSV)", "2026-01", "2026-12", mc_cal_y, True),
         summarize_window("Cumulative 3-Year Wartime Window (2024-01 to 2026-12)", "2024-01", "2026-12", mc_cal_y, True),
     ]
     sum_df = pd.DataFrame(period_summaries)

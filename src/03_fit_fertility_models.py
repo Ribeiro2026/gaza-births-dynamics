@@ -33,7 +33,7 @@ def prepare_features(panel: pd.DataFrame) -> pd.DataFrame:
     df["sin_m"] = np.sin(2 * np.pi * df["cal_month"] / 12.0)
     df["cos_m"] = np.cos(2 * np.pi * df["cal_month"] / 12.0)
 
-    # Biological gestational conception kernel (38-40 weeks post-conception spans lags 8, 9, 10)
+    # Conception-lag kernel window (9–10 month conception-lag window spans lags 8, 9, 10)
     # Free lags 8, 9, 10 and combined kernel
     df["fat_lag8"] = df["acled_gaza_pv_fat_std"].shift(8)
     df["fat_lag9"] = df["acled_gaza_pv_fat_std"].shift(9)
@@ -150,7 +150,7 @@ def fit_structural_demographic_models(df: pd.DataFrame, weights: dict) -> dict:
     """
     Fit structural cohort-conception-survival models anchored at pre-war peacetime
     equilibrium (2021-2022 Gaza live births: 56,658 and 57,442 => GFR_monthly = 0.009000/WRA/mo)
-    and calibrated to 2025-01..2026-10 observed monthly births (n=22, down-weighting approximate 2026-09).
+    and calibrated to 2025-01..2026-12 observed monthly births (n=24, down-weighting approximate 2026-09).
 
     Compares three dose-response & recuperation specifications for backcasting reliability:
       Model S1 (Semi-Log + Dynamic Deferred-Pool Recuperation + In-Utero Attrition):

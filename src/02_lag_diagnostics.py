@@ -124,7 +124,7 @@ def run_lag_diagnostics() -> None:
     print(ccf_df.to_string(index=False, float_format=lambda v: f"{v:7.4f}"))
 
     # Test 2-month & 3-month gestational kernel averages around k=9 (e.g., 0.5*M_{t-9} + 0.25*M_{t-8} + 0.25*M_{t-10}
-    # vs exact 38-40 week conception kernel: 0.15*M_{t-8} + 0.60*M_{t-9} + 0.25*M_{t-10})
+    # vs 3-month conception-lag kernel: 0.15*M_{t-8} + 0.60*M_{t-9} + 0.25*M_{t-10})
     obs = panel.loc[obs_idx].copy()
     obs["kern_8_9_10"] = (
         0.15 * panel["acled_gaza_pv_fat_std"].shift(8)
