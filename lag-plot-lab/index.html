@@ -1,0 +1,178 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Gaza | Lag plots</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f7;color:#162f44;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1500px,96%);margin:24px auto 60px}h1{font: bold 32px Georgia;margin:0}header,.bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+small{font-size:13px;color:#516475}header{margin-bottom:20px}.actions{display:flex;gap:8px;flex-wrap:wrap}button,select,input{font:inherit;color:inherit;border:1px solid #becad4;background:white;border-radius:6px;padding:8px 11px}button{cursor:pointer;font-weight:600}button:hover{background:#e8f0f8}#png{background:#194f81;color:white}#png:hover{background:#113651}section,details{background:white;border:1px solid #dfe5e9;border-radius:10px;padding:16px;margin:12px 0}
+#plot{padding:5px;overflow:auto}svg{display:block;width:100%;min-width:720px}label{display:flex;gap:6px;font-size:13px;font-weight:600;flex-direction:column}select,input{font-size:14px;font-weight:400}input[type=range]{accent-color:#1d5489;width:180px;padding:0}
+.check{flex-direction:row;align-items:center;gap:6px}input[type=checkbox]{accent-color:#194f81;width:16px;height:16px}
+#note{color:#516475;margin:8px 4px}summary{cursor:pointer;font-weight:600}textarea{width:100%;margin:12px 0;font:14px/1.5 Consolas,monospace}#err{color:#ad352c}details p{max-width:90ch}.bar{justify-content:flex-start;gap:18px}#panel{border-top:1px solid #e1e6e9;padding-top:14px;margin-top:14px}
+</style><main><header><div><h1>Gaza lag plots</h1><small>Monthly series &nbsp; / &nbsp; Pearson correlation</small></div><div class="actions"><button id="pairs">Paired CSV</button><button id="svg">Save SVG</button><button id="png">Save PNG · 6,000 px</button></div></header>
+<section><div class="bar">
+<label>Example<select id="preset"><option>Miscarriages · six months</option><option>Miscarriages · same month</option><option>Adjusted counts</option><option>Monthly changes</option><option>Adjusted changes</option><option>ACLED · nine months with assumptions</option><option>ACLED · observed births only</option><option disabled>Custom</option></select></label>
+<label>Compare births with<select id="series"><option value="m">Reported miscarriages</option><option value="a">ACLED fatalities</option></select></label>
+<label>Measure<select id="mode"><option value="raw">Monthly totals</option><option value="left">Adjust births only</option><option value="both">Adjust both series</option><option value="d_raw">Monthly changes</option><option value="d_both">Adjusted monthly changes</option></select></label>
+<label><span>Births follow by <b id="num"></b> months</span><input id="lag" type="range" min="0" max="15" step="1"></label></div>
+<div class="bar" id="panel"><label>First comparison month<input type="month" id="start"></label><label>Last comparison month<input type="month" id="end"></label>
+<label class="check"><input type="checkbox" id="rev">Invert red axis</label><label class="check"><input type="checkbox" id="scenario">Include assumed births</label></div></section>
+<div id="err" role="alert"></div><section id="plot"></section><div id="note"></div>
+<details open><summary>How to read and reproduce the plot</summary>
+<p>Choose the months of the red series, then set the lag. The horizontal axis shows the later birth month. At six months, January 2025 losses sit under July 2025 births. The 14 loss months from January 2025 through February 2026 keep the same sample for lags 0–8 with observed births.</p>
+<p>Adjusting a series multiplies each count by 30.44 divided by the days in its own month. Changes subtract the previous month after adjustment. Pearson’s r uses complete pairs before display inversion. The two axes scale separately, so line crossings do not indicate equal counts. A gap means data are missing. Open blue points depend on an assumption.</p>
+<p>The supplied graphic labels the red loss series “Total Abortions”. We use it provisionally for reported miscarriages. June 2026 is from Albustan News. Births use the Health-attributed study series, including about 6,400 for September 2026. November and December 2026 are scenarios of 7,000 and 6,500. ACLED numbers come from the saved monthly political violence series. The plots show associations, with no causal interpretation.</p></details>
+<details><summary>Edit the monthly data</summary><p>Paste a CSV with the header shown. Use one row per month, blank cells for unknowns and no thousands separators. Place each birth count in either the reported or scenario column. Data stay in this file’s browser session. Save a copy before closing.</p><textarea id="data" rows="12" spellcheck="false"></textarea><div class="actions"><button id="apply">Apply data</button><button id="original">Restore original</button><button id="source">Save input CSV</button></div><p id="message"></p></details>
+</main><script>
+const blue='#1e5187',red='#b83d2d',grey='#59636b';
+const month=t=>{let [y,m]=t.split('-').map(Number);return y*12+m-1};
+const fmt=i=>Math.floor(i/12)+'-'+String(i%12+1).padStart(2,'0');
+const days=i=>new Date(Date.UTC(Math.floor(i/12),i%12+1,0)).getUTCDate();
+function parse(text){
+ let rows=text.trim().split(/\r?\n/), data=new Map();
+ if(rows.shift().trim()!=='month,births,reported_losses,ACLED_fatalities,birth_scenario')throw Error('Use the five columns in the sample CSV.');
+ for(let row of rows){
+  if(!row.trim())continue;
+  const [t,...fields]=row.split(',').map(s=>s.trim());
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(t)||fields.length!==4||data.has(month(t)))throw Error('Check dates, duplicates and columns in '+row);
+  if(fields.some(x=>x!==''&&!/^\d+(\.\d+)?$/.test(x))||fields[0]&&fields[3])throw Error('Use nonnegative numbers or blanks and one birth value per row.');
+  data.set(month(t),fields.map(x=>x===''?null:Number(x)));
+ }return data;
+}
+function make(data,opt){
+ const {series,k,mode,rev,scenario,start,end}=opt, ac=series==='a', delta=mode.startsWith('d_'), norm=mode.replace('d_','');
+ function pair(i){
+  const b=data.get(i),e=data.get(i-k), a=b?.[0]??(scenario?b?.[3]:null), y=e?.[ac?2:1];
+  if(a==null||y==null)return null;
+  let l=a,h=y;
+  if(norm==='both'||norm==='left')l*=30.44/days(i);
+  if(norm==='both')h*=30.44/days(i-k);
+  return {i,t:fmt(i),u:fmt(i-k),a,y,l,h,s:b[0]==null};
+ }
+ let p=[];
+ for(let i=month(start);i<=month(end);i++){
+  let z=pair(i);if(!z)continue;
+  if(delta){if(i===month(start))continue;let prev=pair(i-1);if(!prev)continue;z.l-=prev.l;z.h-=prev.h;z.s||=prev.s}
+  p.push(z);
+ }
+ if(p.length<3)throw Error('Fewer than three complete pairs. Expand the birth date range or reduce the lag.');
+ let mean=key=>p.reduce((s,z)=>s+z[key],0)/p.length,u=mean('l'),v=mean('h'),xx=0,yy=0,xy=0;
+ for(let z of p){xx+=(z.l-u)**2;yy+=(z.h-v)**2;xy+=(z.l-u)*(z.h-v)}
+ let r=xy/Math.sqrt(xx*yy);
+ const name=ac?'ACLED Political Violence Fatalities':'Reported Miscarriages', title='Gaza Live Births vs. '+name+'  (Lag k = '+(k>0?'+':'')+k+' '+(k===1?'Month':'Months')+', r = '+(Number.isFinite(r)?(r>=0?'+':'')+r.toFixed(3):'undefined')+')';
+ const W=2000,H=928,L=147,R=1853,T=122,B=763,range=p.at(-1).i-p[0].i;
+ let x=z=>L+(R-L)*(z.i-p[0].i)/range;
+ let svg=['<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="928" viewBox="0 0 2000 928" role="img"><title>'+title+'</title><rect width="100%" height="100%" fill="white"/>'];
+ function text(x,y,t,col=grey,sz=23,anchor='middle',bold=false,angle=0){
+  svg.push('<text transform="translate('+x+' '+y+') rotate('+angle+')" text-anchor="'+anchor+'" font-family="'+(bold?'Georgia, Times New Roman, serif':'Consolas, DejaVu Sans Mono, monospace')+'" font-size="'+sz+'" font-weight="'+(bold?'bold':'normal')+'" fill="'+col+'">'+t+'</text>')}
+ text(39,53,title,'#191919',35,'start',true);
+ function axis(key,left,col,invert){
+  const vals=p.map(z=>z[key]);let lo=Math.min(...vals),hi=Math.max(...vals),unit=Math.max(1,(hi-lo)/4),power=10**Math.floor(Math.log10(unit)),step=[1,1.25,1.5,2,2.5,3,4,5,6,7.5,8,10].find(a=>a*power>=unit)*power;
+  if(!delta&&left&&hi>6000&&hi<=7300&&lo>1750){lo=1500;hi=7500;step=1250}
+  else if(!delta&&ac&&!left&&hi<=3250&&hi>3000){lo=0;hi=3260;step=815}
+  else {let pad=Math.max((hi-lo)*.085,1);lo=delta?Math.min(lo-pad,0):Math.max(0,lo-pad);hi=delta?Math.max(0,hi+pad):hi+pad}
+  if(delta){let bound=Math.max(-lo,hi);lo=-bound;hi=bound}
+  let y=n=>invert?T+(n-lo)*(B-T)/(hi-lo):B-(n-lo)*(B-T)/(hi-lo);
+  let ticks=[];
+  if(step===1250&&lo===1500)ticks=[2000,3250,4500,5750,7000];
+  else for(let j=Math.ceil(lo/step);j<=Math.floor(hi/step);j++)ticks.push(j*step);
+  for(let n of ticks){
+   if(left)svg.push('<path d="M'+L+' '+y(n)+'H'+R+'" stroke="#dfdfd8" stroke-width="2" stroke-dasharray="9 8"/>');
+   text(left?L-17:R+17,y(n)+8,n.toLocaleString('en-US'),col,23,left?'end':'start')
+  }
+  let label=(delta?'Change in ':'')+(left?'Live births':ac?'ACLED fatalities':'Reported miscarriages')+((left?norm!=='raw':norm==='both')?' (30.44-day month)':'')+(invert?' (inverted)':'');
+  text(left?38:1963,(T+B)/2,label,col,22,'middle',true,left?-90:90);
+  return y;
+ }
+ let yl=axis('l',true,blue,false),yh=axis('h',false,red,rev);
+ let stride=Math.max(1,Math.ceil(range/14));
+ for(let j=0;j<=range;j+=stride)text(L+j*(R-L)/range,818,fmt(p[0].i+j),grey,22);
+ for(let [key,y,c] of [['h',yh,red],['l',yl,blue]]){
+  let d=p.map((z,i)=>(i&&z.i===p[i-1].i+1?'L':'M')+x(z)+' '+y(z[key])).join(' ');
+  svg.push('<path d="'+d+'" stroke="'+c+'" stroke-linejoin="round" fill="none" stroke-width="5.5" '+(key==='h'?'stroke-dasharray="15 9"':'')+'/>')
+ }
+ for(let [key,y,c] of [['h',yh,red],['l',yl,blue]])for(let z of p){
+  let open=key==='l'&&z.s;
+  svg.push('<circle cx="'+x(z)+'" cy="'+y(z[key])+'" r="9" stroke="'+(open?c:'white')+'" stroke-width="'+(open?4:2.5)+'" fill="'+(open?'white':c)+'"><title>'+z.t+' | '+(key==='l'?'Births':name+' '+z.u)+' = '+Number(z[key].toFixed(2))+'</title></circle>')
+ }
+ let descriptor=delta?'Paired monthly changes':'Paired months';
+ text(147,878,descriptor+' = '+p.length+'    /    Birth month on x-axis    /    '+(ac?'Fatalities':'Loss reports')+' '+(k===0?'in the same month':k+' month'+(k>1?'s':'')+' earlier')+(p.some(z=>z.s)?'    /    Open markers use assumed births':''),grey,19,'start');
+ svg.push('</svg>');
+ let csv='birth_month,earlier_month,birth_input,comparison_input,left_plotted,right_plotted,uses_scenario\n'+p.map(z=>[z.t,z.u,z.a,z.y,z.l,z.h,z.s].join(',')).join('\n');
+ return {svg:svg.join(''),csv,r,p};
+}
+
+const $=id=>document.getElementById(id);
+const raw=`month,births,reported_losses,ACLED_fatalities,birth_scenario
+2023-10,,,9034,
+2023-11,,,6297,
+2023-12,,,7020,
+2024-01,,,5080,
+2024-02,,,3288,
+2024-03,,,2683,
+2024-04,,,1729,
+2024-05,,,2489,
+2024-06,,,2034,
+2024-07,,,2387,
+2024-08,,,2291,
+2024-09,,,1236,
+2024-10,,,2882,
+2024-11,,,2207,
+2024-12,,,1519,
+2025-01,3764,447,1076,
+2025-02,3342,414,128,
+2025-03,3305,436,1297,
+2025-04,2710,514,1596,
+2025-05,2923,516,2110,
+2025-06,3949,572,2418,
+2025-07,4147,438,3074,
+2025-08,4287,316,2171,
+2025-09,4694,302,1884,
+2025-10,5606,253,624,
+2025-11,6076,260,177,
+2025-12,5421,366,84,
+2026-01,5210,486,175,
+2026-02,3433,590,148,
+2026-03,3133,617,146,
+2026-04,2004,756,158,
+2026-05,2038,719,151,
+2026-06,3166,790,146,
+2026-07,5119,,175,
+2026-08,6177,,118,
+2026-09,6400,,140,
+2026-10,6745,,162,
+2026-11,,,,7000
+2026-12,,,,6500`;
+let data=parse(raw),result;
+$('data').value=raw;
+function preset(i){
+ let ac=i>=5;
+ $('series').value=ac?'a':'m';$('mode').value=['raw','raw','both','d_raw','d_both','left','left'][i];
+ $('lag').value=ac?9:i===1?0:6;$('rev').checked=ac||i===1;$('scenario').checked=i===5;
+ $('start').value=ac?'2024-04':'2025-01';$('end').value=ac?(i===5?'2026-03':'2026-01'):'2026-02';draw()
+}
+function draw(){
+ let k=+$('lag').value;
+ $('num').textContent=k;$('err').textContent='';result=null;
+ try{
+ let start=$('start').value,end=$('end').value;
+ if(!start||!end||month(end)<month(start)||month(end)-month(start)>150)throw Error('Choose a valid interval of up to 151 months.');
+ result=make(data,{series:$('series').value,k,mode:$('mode').value,rev:$('rev').checked,scenario:$('scenario').checked,start:fmt(month(start)+k),end:fmt(month(end)+k)});
+ $('plot').innerHTML=result.svg;
+ let p=result.p; $('note').textContent='Birth months '+p[0].t+' to '+p.at(-1).t+'   ·   '+p.length+' pairs   ·   '+p.filter(z=>z.s).length+' using scenarios   ·   r = '+(Number.isFinite(result.r)?result.r.toFixed(6):'undefined for a constant series');
+ }catch(e){$('err').textContent=e.message;$('plot').textContent='';$('note').textContent=''}
+ for(let id of ['pairs','svg','png'])$(id).disabled=!result
+}
+$('preset').onchange=()=>preset($('preset').selectedIndex);
+for(let id of ['series','mode','start','end','lag','scenario','rev'])$(id).oninput=()=>{$('preset').selectedIndex=7;draw()};
+function save(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+function filename(){return 'Gaza_'+($('series').value==='m'?'losses':'ACLED')+'_lag'+$('lag').value+'_'+$('mode').value}
+$('pairs').onclick=()=>save(new Blob([result.csv],{type:'text/csv'}),filename()+'.csv');
+$('svg').onclick=()=>save(new Blob([result.svg],{type:'image/svg+xml'}),filename()+'.svg');
+$('png').onclick=()=>{
+ let img=new Image(),url=URL.createObjectURL(new Blob([result.svg],{type:'image/svg+xml'})),name=filename();
+ img.onload=()=>{let canvas=document.createElement('canvas');canvas.width=6000;canvas.height=2784;canvas.getContext('2d').drawImage(img,0,0,6000,2784);URL.revokeObjectURL(url);canvas.toBlob(b=>b?save(b,name+'.png'):$('err').textContent='PNG unavailable. Try SVG.','image/png')};
+ img.onerror=()=>{$('err').textContent='Could not render the PNG. Try SVG.';URL.revokeObjectURL(url)};img.src=url
+};
+$('apply').onclick=()=>{try{data=parse($('data').value);$('message').textContent='Updated '+data.size+' months.';draw()}catch(e){$('message').textContent=e.message}};
+$('original').onclick=()=>{$('data').value=raw;$('apply').click()};
+$('source').onclick=()=>save(new Blob([$('data').value],{type:'text/csv'}),'months.csv');
+preset(0);
+</script></html>
